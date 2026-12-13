@@ -370,23 +370,83 @@ var $ = function(id){ return document.getElementById(id); };
 
 /* ================= number formatting ================= */
 function fmt(n){
-  if (typeof n !== "number" || !isFinite(n)) return "算不出来";
+  if (typeof n !== "number" || isNaN(n)) return "算不出来";
+  if (!isFinite(n)) return "结果太大了";
   if (n === 0) return "0";
-  var a = Math.abs(n);
-  if (a >= 1e15 || a < 1e-9){
-    var s = n.toExponential(8).replace(/\.?0+e/, "e");
-    return s;
+  /* 15 位有效数字先抹掉浮点尾巴（0.1+0.2 的 …0004、大数末尾的 .1），
+     再把指数展开成完整数字，不出现 1e+15 这种写法；
+     小数部分最多留 10 位，四舍五入后去尾（1/3 = 0.3333333333） */
+  var s = n.toPrecision(15);
+  var exp = 0, mant = s;
+  var ePos = s.indexOf("e");
+  if (ePos >= 0){ mant = s.slice(0, ePos); exp = parseInt(s.slice(ePos + 1), 10); }
+  var sign = "";
+  if (mant.charAt(0) === "-"){ sign = "-"; mant = mant.slice(1); }
+  var dot = mant.indexOf(".");
+  var digits = mant.replace(".", "");
+  var intLen = (dot >= 0 ? dot : mant.length) + exp;
+  if (intLen > 21 || intLen < -11 || Math.abs(n) < 5e-11){
+    /* 极大/极小才用 ×10^ 写法，仍然不带 e+；小于 5e-11 的数按 10 位小数
+       会舍成 0，也走这里免得把非零数显示成 0。尾数同样留 10 位小数 */
+    var mDigits = digits.slice(0, 11);
+    if (digits.charAt(11) >= "5"){
+      var carry = 1, rounded = "";
+      for (var ri = mDigits.length - 1; ri >= 0; ri--){
+        var rd = mDigits.charCodeAt(ri) - 48 + carry;
+        carry = rd >= 10 ? 1 : 0;
+        rounded = String(rd % 10) + rounded;
+      }
+      if (carry){ rounded = "1" + rounded.slice(0, 10); intLen++; }
+      mDigits = rounded;
+    }
+    var m = mDigits.replace(/0+$/, "") || "0";
+    var mStr = m.length > 1 ? m.charAt(0) + "." + m.slice(1) : m;
+    return sign + mStr + "×10^" + (intLen - 1);
   }
-  var r = Math.round(n * 1e10) / 1e10;
-  var parts = String(r).split(".");
+  var out;
+  if (intLen <= 0){
+    out = "0." + new Array(1 - intLen).join("0") + digits;
+  } else if (intLen >= digits.length){
+    out = digits + new Array(intLen - digits.length + 1).join("0");
+  } else {
+    out = digits.slice(0, intLen) + "." + digits.slice(intLen);
+  }
+  if (out.indexOf(".") >= 0){
+    var dotPos = out.indexOf(".");
+    var intPart = out.slice(0, dotPos), fracPart = out.slice(dotPos + 1);
+    if (fracPart.length > 10){
+      var keep = fracPart.slice(0, 10);
+      if (fracPart.charAt(10) >= "5"){
+        /* 第 11 位四舍五入，进位可能一路传到整数部分（0.99999999995 -> 1） */
+        var combined = intPart + keep, carry2 = 1, inc = "";
+        for (var ci = combined.length - 1; ci >= 0; ci--){
+          var cd = combined.charCodeAt(ci) - 48 + carry2;
+          carry2 = cd >= 10 ? 1 : 0;
+          inc = String(cd % 10) + inc;
+        }
+        if (carry2) inc = "1" + inc;
+        intPart = inc.slice(0, inc.length - 10) || "0";
+        keep = inc.slice(inc.length - 10);
+      }
+      out = intPart + "." + keep;
+    }
+    out = out.replace(/0+$/, "").replace(/\.$/, "");
+  }
+  var parts = out.split(".");
   parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return parts.join(".");
+  return sign + parts.join(".");
 }
 function money(n){ return "¥" + fmt(Math.round(n * 100) / 100); }
 function plain(n){ return fmt(n).replace(/,/g, ""); }
 
 /* ================= expression engine ================= */
 var DEG = true;
+/* sin180° 这类结果浮点上是 1.22e-16，贴回 0；cos60° 的 0.49999999999999994 贴回 0.5 */
+function snapTrig(v){
+  if (Math.abs(v) < 1e-12) return 0;
+  var r = Math.round(v * 1e12) / 1e12;
+  return Math.abs(v - r) < 1e-12 ? r : v;
+}
 function tokenize(src){
   var tokens = [], i = 0, s = src.replace(/\s+/g, "");
   while (i < s.length){
@@ -396,8 +456,15 @@ function tokenize(src){
       while (j < s.length && /[0-9.]/.test(s[j])){ if (s[j] === ".") dots++; j++; }
       var num = s.slice(i, j);
       if (dots > 1 || num === ".") throw new Error("数字写得不对");
+      /* 科学计数法：2e3 / 1.5e-3；e 后面没跟数字时仍是常数 e（2e = 2×e） */
+      if ((s[j] === "e" || s[j] === "E") && /^[eE][+-]?[0-9]/.test(s.slice(j))){
+        var k2 = j + 1;
+        if (s[k2] === "+" || s[k2] === "-") k2++;
+        while (k2 < s.length && /[0-9]/.test(s[k2])) k2++;
+        num = s.slice(i, k2); j = k2;
+      }
       tokens.push({t:"num", v:parseFloat(num)}); i = j;
-    } else if ("+-×÷*/^%!()".indexOf(c) >= 0){
+    } else if ("+-×÷*/^%!()°".indexOf(c) >= 0){
       var op = c === "×" ? "*" : c === "÷" ? "/" : c === "−" ? "-" : c;
       tokens.push({t:op}); i++;
     } else if (c === "−"){ tokens.push({t:"-"}); i++; }
@@ -443,22 +510,28 @@ function evaluate(src){
     }
     return v;
   }
+  /* 幂比一元负号绑得紧：-2^2 = -(2^2) = -4，(-2)^2 = 4，2^-2 = 0.25，2^3^2 从右往左算 */
   function parseFactor(){
-    var base = parseUnary();
+    var p = peek();
+    if (p && p.t === "-"){ next(); return -parseFactor(); }
+    if (p && p.t === "+"){ next(); return parseFactor(); }
+    var base = parsePostfix();
     if (peek() && peek().t === "^"){ next(); return Math.pow(base, parseFactor()); }
     return base;
   }
-  function parseUnary(){
+  /* 函数参数可以带负号：abs-5 = 5，sin-30，√-4 会报错 */
+  function parseFnArg(){
     var p = peek();
-    if (p && p.t === "-"){ next(); return -parseUnary(); }
-    if (p && p.t === "+"){ next(); return parseUnary(); }
+    if (p && p.t === "-"){ next(); return -parseFnArg(); }
+    if (p && p.t === "+"){ next(); return parseFnArg(); }
     return parsePostfix();
   }
   function parsePostfix(){
     var v = parsePrimary();
     for (;;){
       var p = peek();
-      if (p && p.t === "%"){ next(); v = v / 100; }
+      if (p && p.t === "°"){ next(); if (!DEG) v = v * Math.PI / 180; }
+      else if (p && p.t === "%"){ next(); v = v / 100; }
       else if (p && p.t === "!"){
         next();
         if (v < 0 || Math.floor(v) !== v || v > 170) throw new Error("阶乘只支持 0–170 的整数");
@@ -478,12 +551,19 @@ function evaluate(src){
       next(); return v;
     }
     if (p.t === "fn"){
-      var arg = parsePrimary();
+      var arg = parseFnArg();
       var rad = DEG ? arg * Math.PI / 180 : arg;
       switch (p.v){
-        case "sin": return Math.sin(rad);
-        case "cos": return Math.cos(rad);
-        case "tan": return Math.tan(rad);
+        case "sin": return snapTrig(Math.sin(rad));
+        case "cos": return snapTrig(Math.cos(rad));
+        case "tan":
+          if (DEG){
+            var m90 = ((arg % 180) + 180) % 180;
+            if (Math.abs(m90 - 90) < 1e-9) throw new Error("tan 90° 没有意义");
+          } else if (Math.abs(Math.cos(rad)) < 1e-12) {
+            throw new Error("tan π/2 没有意义");
+          }
+          return snapTrig(Math.tan(rad));
         case "ln": if (arg <= 0) throw new Error("ln 里要大于 0"); return Math.log(arg);
         case "log": if (arg <= 0) throw new Error("log 里要大于 0"); return Math.log10(arg);
         case "sqrt": if (arg < 0) throw new Error("负数不能开根号"); return Math.sqrt(arg);
@@ -494,6 +574,7 @@ function evaluate(src){
   }
   var result = parseExpr();
   if (pos < tokens.length) throw new Error("算式后面多了点东西");
+  if (isNaN(result)) throw new Error("算不出来");
   if (!isFinite(result)) throw new Error("结果太大了");
   return result;
 }
@@ -727,7 +808,12 @@ function parseSplitCn(s){
     {re:new RegExp(KW + "\\s*" + P + "[^0-9]*?" + N, "i"), peopleFirst:true},
     {re:new RegExp(P + "[^0-9]*?" + N + "[^0-9]*?每人", "i"), peopleFirst:true},
     {re:new RegExp(KW + "\\s*" + N + "[^0-9]*?" + P, "i"), peopleFirst:false},
-    {re:new RegExp(N + "[^0-9]*?(\\d+)\\s*份[^0-9]*?(?:每人|平分|均分|分)", "i"), peopleFirst:false}
+    {re:new RegExp(N + "[^0-9]*?(\\d+)\\s*份[^0-9]*?(?:每人|平分|均分|分)", "i"), peopleFirst:false},
+    /* 没说「平分」也算平分：「100块两个人」「两个人100块」「四个人386AA」，
+       不然金额和人数会被粘成一个数（1002） */
+    {re:new RegExp(N + "[^0-9]*?" + P + "\\s*(?:每人|平分|均分|平摊|分摊|AA)?\\s*$", "i"), peopleFirst:false},
+    {re:new RegExp(P + "[^0-9]*?" + N + "\\s*[元块钱]?\\s*(?:每人|平分|均分|平摊|分摊|AA)?\\s*$", "i"), peopleFirst:true},
+    {re:new RegExp(N + "[^0-9]*?(\\d+)\\s*份\\s*$", "i"), peopleFirst:false}
   ];
   for (var i = 0; i < patterns.length; i++){
     var m = t.match(patterns[i].re);
@@ -759,15 +845,20 @@ function enNumWords(s){
 /* 英文说法：128 at 15% off / split 1000 among 4 / 1000 divided by 4 / 128 plus 45 */
 function parseEnglish(raw){
   var s = " " + raw.toLowerCase().replace(/[$¥£]/g, " ").replace(/(\d),(\d)/g, "$1$2") + " ";
+  /* 科学计数法的 e 先护成大写 E，免得被英文词处理吃掉（2e3 不是 2 和 3） */
+  s = s.replace(/(\d+(?:\.\d+)?)e([+-]?\d+)/g, "$1E$2");
   s = enNumWords(s);
   s = s.replace(/\bplease\b|\bcalculate\b|\bwhat is\b|\bhow much is\b|\bhow much\b/g, " ");
-  var N = "(\\d+(?:\\.\\d+)?)";
+  var N = "(\\d+(?:\\.\\d+)?(?:E[+-]?\\d+)?)";
   var CUR = "\\s*(?:dollars?|yuan|bucks?|rmb)?\\s*";
   var m;
   m = s.match(new RegExp(N + "(?![0-9%])" + CUR + "(?:at|with)?\\s*(?:a\\s*)?" + N + "\\s*(?:%|percent)\\s*(?:off|discount)"));
   if (m) return {expr:m[1] + "*(1-" + m[2] + "%)", kind:"discount"};
   m = s.match(new RegExp(N + "\\s*(?:%|percent)\\s*(?:off|discount)\\s*(?:on|of|for)?\\s*" + N));
   if (m) return {expr:m[2] + "*(1-" + m[1] + "%)", kind:"discount"};
+  /* 50% of 200 = 200×50%（放在 off 规则之后，免得把打折读成占比） */
+  m = s.match(new RegExp("(-?\\d+(?:\\.\\d+)?(?:E[+-]?\\d+)?)\\s*(?:%|percent)\\s+of\\s+(-?\\d+(?:\\.\\d+)?(?:E[+-]?\\d+)?)"));
+  if (m) return {expr:m[2] + "*" + m[1] + "%", kind:"generic"};
   var splitPatterns = [
     {re:new RegExp("\\b(?:split|divide|share)\\s+" + N + CUR + "(?:among|between|by|for|with)\\s+(\\d+)"), peopleFirst:false},
     {re:new RegExp("\\b(?:split|divide|share)\\s+" + N + CUR + "(\\d+)\\s*ways\\b"), peopleFirst:false},
@@ -790,8 +881,13 @@ function parseEnglish(raw){
     .replace(/\bplus\b/g, "+").replace(/\bminus\b/g, "-").replace(/\btimes\b/g, "*")
     .replace(/\bpercent\b/g, "%")
     .replace(/\bdollars?\b|\byuan\b|\bbucks?\b|\beach\b|\bper person\b/g, " ")
-    .replace(/[^0-9.+\-*/^%() ]/g, " ").trim();
-  if (/[+\-*/^%]/.test(t) && /^[\d\s.+\-*/^%()]+$/.test(t)){
+    .replace(/[^0-9.+\-*/^%()a-zE ]/g, " ").trim();
+  /* 剩下的英文词只许是函数名/常数（abs-5 不能被吃成 -5），别的词说明没听懂 */
+  var words = t.match(/[a-z]+/g) || [];
+  var wordsOk = words.every(function(w){
+    return ["sin","cos","tan","ln","log","sqrt","abs","pi","e"].indexOf(w) >= 0;
+  });
+  if (wordsOk && (/[+\-*/^%]/.test(t) || words.length) && /^[\d\s.+\-*/^%()a-zE]+$/.test(t)){
     return {expr:t.replace(/\s+/g, ""), kind:"generic"};
   }
   return null;
@@ -805,7 +901,7 @@ function parseSegment(raw){
     found = parseSplitCn(normalizeCn(seg));
     if (!found){
       var expr = sayToExpr(seg);
-      if (expr && /\d/.test(expr) && /^[\d.+\-*/^%()√]+$/.test(expr)){
+      if (expr && /\d/.test(expr) && /^[\d.+\-*/^%()√eE]+$/.test(expr)){
         found = {expr:expr, kind:"generic"};
       }
     }
@@ -840,16 +936,36 @@ function parseSayAll(raw){
   return [single];
 }
 function prettyExpr(expr){ return expr.replace(/\*/g, "×").replace(/\//g, "÷"); }
+/* 折扣说法：8.5折 = ×0.85，85折也是 ×0.85（不是 ×8.5）；超过 100 折按原价 */
+function zheFactor(zhe){
+  var d = parseFloat(zhe);
+  if (isNaN(d) || d < 0) d = 0;
+  if (d > 100) d = 100;
+  return d > 10 ? d / 100 : d / 10;
+}
 function sayToExpr(raw){
   var s = normalizeCn(raw).replace(/[，。？?！!、；;：:]/g, " ");
-  s = s.replace(/等于多少|是多少|等于|求/g, " ");
-  s = s.replace(/打\s*([0-9.]+)\s*折/g, "*($1/10)");
-  s = s.replace(/按\s*([0-9.]+)\s*折/g, "*($1/10)");
-  s = s.replace(/(\d+(?:\.\d+)?)\s+([0-9.]+)\s*折/g, "$1*($2/10)");
+  s = s.replace(/等于多少|是多少|多少钱|多少|等于|求/g, " ");
+  s = s.replace(/打\s*([0-9.]+)\s*折/g, function(m, d){ return "*(" + zheFactor(d) + ")"; });
+  s = s.replace(/按\s*([0-9.]+)\s*折/g, function(m, d){ return "*(" + zheFactor(d) + ")"; });
+  s = s.replace(/(\d+(?:\.\d+)?)\s+([0-9.]+)\s*折/g, function(m, a, d){ return a + "*(" + zheFactor(d) + ")"; });
+  s = s.replace(/([0-9.]+)\s*折\s*的?\s*(\d+(?:\.\d+)?)/g, function(m, d, a){ return a + "*(" + zheFactor(d) + ")"; });
+  /* 根号：「16开根号」「根号16」「16的平方根」都是 √16，不能变成 16√ */
+  s = s.replace(/(\d+(?:\.\d+)?)\s*(?:的\s*)?(?:开根号|平方根)/g, "√($1)");
+  s = s.replace(/(?:开根号|平方根|根号)\s*(\d+(?:\.\d+)?)/g, "√($1)");
+  s = s.replace(/(\d+(?:\.\d+)?)\s*的\s*立方根/g, "($1)^(1/3)");
+  s = s.replace(/立方根\s*(\d+(?:\.\d+)?)/g, "($1)^(1/3)");
+  /* 一半：中文数字转换后「10的一半」成了「10的 1 半」，两种写法都认 */
+  s = s.replace(/(\d+(?:\.\d+)?)\s*的\s*(?:1\s*)?半/g, "$1/2");
+  s = s.replace(/(?:^|\s)(?:1\s*)?半\s*的\s*(\d+(?:\.\d+)?)/g, " $1/2");
+  s = s.replace(/的\s*(?:1\s*)?半/g, "/2").replace(/(?:1\s*)?半/g, "/2");
+  /* 次方：「2的3次方」「2的-3次方」 */
+  s = s.replace(/的\s*(-?\d+(?:\.\d+)?)\s*次(?:方|幂)/g, "^($1)");
+  s = s.replace(/的\s*(-?\d+(?:\.\d+)?)\s*次(?![0-9])/g, "^($1)");
+  s = s.replace(/负/g, "-");
   s = s.replace(/\s+/g, "");
   s = s.replace(/(?:平均)?分给([0-9.]+)(?:个)?(?:人|份)/g, "/$1");
   s = s.replace(/分([0-9.]+)份/g, "/$1");
-  s = s.replace(/的一半/g, "/2").replace(/一半/g, "/2");
   s = s.replace(/乘以|乘/g, "*").replace(/除以|除/g, "/");
   s = s.replace(/加上|加/g, "+").replace(/减去|减/g, "-");
   s = s.replace(/的平方/g, "^2").replace(/的立方/g, "^3");
@@ -941,7 +1057,10 @@ function calcAA(){
     ["每人向上取整到元", money(eachUp)],
     ["取整后多出", money(eachUp * people - grand)]
   ];
-  if (paid > 0) pairs.push(["先付的人应收回", money(Math.max(0, paid - each))]);
+  if (paid > 0){
+    if (paid >= each) pairs.push(["先付的人应收回", money(paid - each)]);
+    else pairs.push(["先付的人还差（还要再出）", money(each - paid)]);
+  }
   rows($("aaRows"), pairs);
 }
 onInput(["aaTotal","aaPeople","aaFee","aaPaid"], calcAA);
@@ -951,7 +1070,12 @@ calcAA();
 
 /* ---- discount ---- */
 function calcDiscount(){
-  var price = num("dcPrice"), zhe = num("dcZhe"), full = num("dcFull"), off = num("dcOff"), coupon = num("dcCoupon");
+  var price = num("dcPrice"), full = num("dcFull"), off = num("dcOff"), coupon = num("dcCoupon");
+  /* 折扣只认 0–10 折：填 85 或 -5 都钳回范围内，框里也同步改过来（清空时不强填） */
+  var zhe = num("dcZhe");
+  var zheClamped = Math.min(10, Math.max(0, zhe));
+  if ($("dcZhe").value !== "" && zheClamped !== zhe) $("dcZhe").value = zheClamped;
+  zhe = zheClamped;
   var afterZhe = price * zhe / 10;
   var times = full > 0 && off > 0 ? Math.floor(afterZhe / full) : 0;
   var manjian = times * off;
@@ -1085,22 +1209,31 @@ function calcDate(){
   var s = $("dtStart").value, e = $("dtEnd").value;
   if (!s || !e){ $("dtBig").textContent = "选个日期"; rows($("dtRows"), []); return; }
   var start = new Date(s + "T00:00:00"), end = new Date(e + "T00:00:00");
+  if (isNaN(start.getTime()) || isNaN(end.getTime())){
+    $("dtBig").textContent = "日期不对"; rows($("dtRows"), []); return;
+  }
   var diff = Math.round((end - start) / 86400000);
-  var lo = diff >= 0 ? start : end, hi = diff >= 0 ? end : start;
-  var workdays = 0, cursor = new Date(lo.getTime());
-  while (cursor <= hi){
-    var dow = cursor.getDay();
+  var lo = diff >= 0 ? start : end;
+  /* 工作日用公式算：整周 ×5 + 零头最多 6 天逐个看，
+     跨几千年也不会一天天循环卡住 */
+  var totalDays = Math.abs(diff) + 1;
+  var workdays = Math.floor(totalDays / 7) * 5;
+  var loDow = lo.getDay();
+  for (var i = 0; i < totalDays % 7; i++){
+    var dow = (loDow + i) % 7;
     if (dow >= 1 && dow <= 5) workdays++;
-    cursor = new Date(cursor.getTime() + 86400000);
   }
   $("dtBig").textContent = "相隔 " + fmt(Math.abs(diff)) + " 天";
   var add = Math.round(num("dtAdd"));
   var target = new Date(start.getTime() + add * 86400000);
+  var targetText = isNaN(target.getTime()) || target.getFullYear() < 0 || target.getFullYear() > 9999
+    ? "超出日期范围"
+    : isoDate(target) + " " + WEEK[target.getDay()];
   rows($("dtRows"), [
-    ["含首尾共", fmt(Math.abs(diff) + 1) + " 天"],
+    ["含首尾共", fmt(totalDays) + " 天"],
     ["约", fmt(Math.round(Math.abs(diff) / 7 * 10) / 10) + " 周"],
     ["其中工作日（周一至周五）", fmt(workdays) + " 天"],
-    ["开始日期往后 " + add + " 天", isoDate(target) + " " + WEEK[target.getDay()]]
+    ["开始日期往后 " + add + " 天", targetText]
   ]);
 }
 onInput(["dtStart","dtEnd","dtAdd"], calcDate); calcDate();
