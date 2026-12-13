@@ -75,7 +75,7 @@
   .say-go:active{transform:translateY(1px)}
   .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
   .chip{
-    min-height:36px;padding:4px 11px;border-radius:999px;border:1px solid rgba(255,255,255,.18);
+    min-height:44px;padding:4px 11px;border-radius:999px;border:1px solid rgba(255,255,255,.18);
     background:transparent;color:#cfd8da;font-size:13px;
   }
   .chip:hover{border-color:var(--accent);color:#fff}
@@ -92,7 +92,7 @@
   .expr::placeholder{color:#5d6a70}
   .preview-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:38px}
   .deg{
-    min-height:36px;padding:2px 12px;border-radius:999px;border:1px solid rgba(255,255,255,.2);
+    min-height:44px;padding:2px 12px;border-radius:999px;border:1px solid rgba(255,255,255,.2);
     background:transparent;color:#cfd8da;font-size:12.5px;font-weight:700;letter-spacing:.06em;flex:none;
   }
   .preview{
@@ -103,7 +103,7 @@
 
   .sci{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;margin-bottom:9px}
   .sci button{
-    min-height:40px;min-width:0;padding:0 2px;border:0;border-radius:11px;background:rgba(255,255,255,.055);
+    min-height:44px;min-width:0;padding:0 2px;border:0;border-radius:11px;background:rgba(255,255,255,.055);
     color:#b9c6cb;font-size:14.5px;font-family:ui-monospace,Consolas,monospace;
   }
   .sci button:hover{background:rgba(255,255,255,.11);color:#fff}
@@ -130,7 +130,7 @@
   .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden}
   .tabs{display:flex;flex-wrap:wrap;gap:7px;padding:14px 14px 0}
   .tabs button{
-    min-height:40px;padding:6px 15px;border-radius:999px;border:1.5px solid var(--line);
+    min-height:44px;padding:6px 15px;border-radius:999px;border:1.5px solid var(--line);
     background:transparent;font-size:14.5px;font-weight:700;color:var(--muted);
   }
   .tabs button[aria-selected="true"]{background:var(--ink);color:var(--surface);border-color:var(--ink)}
@@ -436,7 +436,9 @@ function fmt(n){
   parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   return sign + parts.join(".");
 }
-function money(n){ return "¥" + fmt(Math.round(n * 100) / 100); }
+/* 1.005*100 在浮点里是 100.4999…，先用 12 位有效数字抹掉尾巴再四舍五入到分 */
+function roundCent(n){ return Math.round(Number((n * 100).toPrecision(12))) / 100; }
+function money(n){ return "¥" + fmt(roundCent(n)); }
 function plain(n){ return fmt(n).replace(/,/g, ""); }
 
 /* ================= expression engine ================= */
@@ -448,9 +450,17 @@ function snapTrig(v){
   return Math.abs(v - r) < 1e-12 ? r : v;
 }
 function tokenize(src){
-  var tokens = [], i = 0, s = src.replace(/\s+/g, "");
+  /* 千分位逗号直接吃掉（粘贴 1,000 也能算）；空格保留作词边界，
+     不然 ln e 会粘成 lne */
+  var tokens = [], i = 0, s = src
+    .replace(/[０-９．，＋－＊／％（）]/g, function(c){
+      return "0123456789.,+-*/%()"["０１２３４５６７８９．，＋－＊／％（）".indexOf(c)];
+    })
+    .replace(/[¥￥$]/g, "")
+    .replace(/(\d),(?=\d)/g, "$1");
   while (i < s.length){
     var c = s[i];
+    if (/\s/.test(c)){ i++; continue; }
     if (/[0-9.]/.test(c)){
       var j = i, dots = 0;
       while (j < s.length && /[0-9.]/.test(s[j])){ if (s[j] === ".") dots++; j++; }
@@ -488,35 +498,42 @@ function evaluate(src){
   if (!tokens.length) throw new Error("空的");
   function peek(){ return tokens[pos]; }
   function next(){ return tokens[pos++]; }
+  /* 百分号语义（主公定）：200+10% = 220，200-10% = 180 ——
+     加减号后面单独一个带 % 的项，按左边数值的百分比算；
+     50% 单独 = 0.5，200*10% = 20，200+(10%) = 200.1 不受影响。
+     连着算逐级相对：100+10%+10% = 121。 */
   function parseExpr(){
-    var v = parseTerm();
+    var v = parseTerm().v;
     while (peek() && (peek().t === "+" || peek().t === "-")){
       var op = next().t, r = parseTerm();
-      v = op === "+" ? v + r : v - r;
+      var add = r.pct ? v * r.v : r.v;
+      v = op === "+" ? v + add : v - add;
     }
     return v;
   }
   function parseTerm(){
-    var v = parseFactor();
+    var first = parseFactor(), v = first.v, pct = first.pct;
     for (;;){
       var p = peek();
       if (p && (p.t === "*" || p.t === "/")){
-        var op = next().t, r = parseFactor();
+        var op = next().t, r = parseFactor().v;
         if (op === "/" && r === 0) throw new Error("不能除以 0");
         v = op === "*" ? v * r : v / r;
+        pct = false;
       } else if (p && (p.t === "num" || p.t === "(" || p.t === "fn")){
-        v = v * parseFactor(); /* implicit multiplication: 2π, 2(3+4) */
+        v = v * parseFactor().v; /* implicit multiplication: 2π, 2(3+4) */
+        pct = false;
       } else break;
     }
-    return v;
+    return {v:v, pct:pct};
   }
   /* 幂比一元负号绑得紧：-2^2 = -(2^2) = -4，(-2)^2 = 4，2^-2 = 0.25，2^3^2 从右往左算 */
   function parseFactor(){
     var p = peek();
-    if (p && p.t === "-"){ next(); return -parseFactor(); }
+    if (p && p.t === "-"){ next(); var neg = parseFactor(); return {v:-neg.v, pct:neg.pct}; }
     if (p && p.t === "+"){ next(); return parseFactor(); }
     var base = parsePostfix();
-    if (peek() && peek().t === "^"){ next(); return Math.pow(base, parseFactor()); }
+    if (peek() && peek().t === "^"){ next(); return {v:Math.pow(base.v, parseFactor().v), pct:false}; }
     return base;
   }
   /* 函数参数可以带负号：abs-5 = 5，sin-30，√-4 会报错 */
@@ -524,22 +541,23 @@ function evaluate(src){
     var p = peek();
     if (p && p.t === "-"){ next(); return -parseFnArg(); }
     if (p && p.t === "+"){ next(); return parseFnArg(); }
-    return parsePostfix();
+    return parsePostfix().v;
   }
+  /* pct 标记：这一项就是单独一个 X%（没再乘除/阶乘），供加减相对语义用 */
   function parsePostfix(){
-    var v = parsePrimary();
+    var v = parsePrimary(), pctCount = 0, other = false;
     for (;;){
       var p = peek();
-      if (p && p.t === "°"){ next(); if (!DEG) v = v * Math.PI / 180; }
-      else if (p && p.t === "%"){ next(); v = v / 100; }
+      if (p && p.t === "°"){ next(); other = true; if (!DEG) v = v * Math.PI / 180; }
+      else if (p && p.t === "%"){ next(); pctCount++; v = v / 100; }
       else if (p && p.t === "!"){
-        next();
+        next(); other = true;
         if (v < 0 || Math.floor(v) !== v || v > 170) throw new Error("阶乘只支持 0–170 的整数");
         var f = 1; for (var i = 2; i <= v; i++) f *= i;
         v = f;
       } else break;
     }
-    return v;
+    return {v:v, pct:pctCount === 1 && !other};
   }
   function parsePrimary(){
     var p = next();
@@ -606,7 +624,7 @@ function setExpr(s){ exprEl.value = s; refreshPreview(); }
 function appendKey(k){
   var v = exprEl.value;
   if (justEvaluated){
-    if (/[0-9.π(√]/.test(k) || /^(sin|cos|tan|ln|log)\($/.test(k)) v = "";
+    if (/[0-9.π(√]/.test(k) || k === "e" || /^(sin|cos|tan|ln|log)\($/.test(k)) v = "";
     justEvaluated = false;
   }
   setExpr(v + k);
@@ -682,7 +700,12 @@ mainKeys.forEach(function(pair){
   b.addEventListener("click", function(){
     var k = pair[0];
     if (k === "C"){ justEvaluated = false; setExpr(""); }
-    else if (k === "⌫"){ justEvaluated = false; setExpr(exprEl.value.slice(0, -1)); }
+    else if (k === "⌫"){
+      justEvaluated = false;
+      /* sin( 这类整词一次删掉，不留半截 sin 报错 */
+      var cur = exprEl.value, m = cur.match(/(?:sin|cos|tan|ln|log|sqrt)\($|\^\(-1\)$/);
+      setExpr(m ? cur.slice(0, cur.length - m[0].length) : cur.slice(0, -1));
+    }
     else if (k === "="){ doEquals(); }
     else if (k === "±"){
       try { var v = currentValue(); if (v !== null){ justEvaluated = false; setExpr(plain(-v)); } } catch(e){}
@@ -704,11 +727,14 @@ $("degBtn").addEventListener("click", function(){
   refreshPreview();
 });
 function copyText(text, btn, doneLabel){
-  function done(){
-    var old = btn.textContent;
-    btn.textContent = doneLabel || "已复制";
-    setTimeout(function(){ btn.textContent = old; }, 1400);
+  /* 原始文案只记一次、定时器只留一个：连点不会把按钮卡在「已复制」 */
+  if (!btn._copyLabel) btn._copyLabel = btn.textContent;
+  function flash(label){
+    btn.textContent = label;
+    clearTimeout(btn._copyTimer);
+    btn._copyTimer = setTimeout(function(){ btn.textContent = btn._copyLabel; }, 1400);
   }
+  function done(){ flash(doneLabel || "已复制"); }
   if (navigator.clipboard && navigator.clipboard.writeText){
     navigator.clipboard.writeText(text).then(done, function(){ fallback(); });
   } else fallback();
@@ -716,8 +742,10 @@ function copyText(text, btn, doneLabel){
     var ta = document.createElement("textarea");
     ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
     document.body.appendChild(ta); ta.select();
-    try { document.execCommand("copy"); done(); } catch(e){}
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch(e){}
     document.body.removeChild(ta);
+    if (ok) done(); else flash("复制失败，长按手动复制");
   }
 }
 $("copyResult").addEventListener("click", function(){
@@ -744,6 +772,20 @@ function cnToNum(s){
     }
     return parseFloat(intPart + "." + (frac || "0"));
   }
+  /* 万亿/亿万是复合大单位：一万亿 = 一亿万 = 10^12，不能按两个单位各算各的 */
+  var big = s.match(/^(.+?)(?:万亿|亿万)(.*)$/);
+  if (big){
+    var hi = cnToNum(big[1]), lo = big[2] ? cnToNum(big[2]) : 0;
+    return isNaN(hi) || isNaN(lo) ? NaN : hi * 1e12 + lo;
+  }
+  /* 口语省位：二百五 = 250、一千五 = 1500、一万五 = 15000
+     （末位数字是下一位的省略；二百零五末位前是零，不走这里） */
+  var abbr = s.match(/^(.+[百千万亿])([一二三四五六七八九两])$/);
+  if (abbr){
+    var baseVal = cnToNum(abbr[1]);
+    var lastUnit = CN_UNIT[abbr[1].charAt(abbr[1].length - 1)];
+    if (!isNaN(baseVal) && lastUnit) return baseVal + CN_DIGIT[abbr[2]] * lastUnit / 10;
+  }
   var total = 0, section = 0, number = 0, seen = false;
   for (var i2 = 0; i2 < s.length; i2++){
     var ch = s[i2];
@@ -764,7 +806,13 @@ function cnToNum(s){
 }
 /* 金额口语：99块9 = 99.9，99块9毛5 = 99.95；但「99块9个人」是 99 元 9 个人，不吞掉人数 */
 function normalizeMoney(s){
+  s = s.replace(/(\d+)\s*[块元]\s*零\s*(\d)\s*分/g, "$1.0$2 ");
+  s = s.replace(/(\d+)\s*[块元]\s*(\d)\s*分(?![0-9])/g, "$1.0$2 ");
   s = s.replace(/(\d+)\s*[块元]\s*(\d)\s*(?:毛|角)\s*(\d)\s*分?/g, "$1.$2$3 ");
+  /* 单说毛/分：五毛 = 0.5，五毛五分 = 0.55，五分 = 0.05（不吞「分给/份」） */
+  s = s.replace(/(?:^|\s)(\d)\s*(?:毛|角)\s*(\d)\s*分/g, " 0.$1$2 ");
+  s = s.replace(/(?:^|\s)(\d)\s*(?:毛|角)(?![0-9])/g, " 0.$1 ");
+  s = s.replace(/(?:^|\s)(\d)\s*分(?!\s*[人份给])/g, " 0.0$1 ");
   s = s.replace(/(\d+)\s*[块元]\s*(\d{2})\s*分?(?![0-9])(?!\s*个?人)/g, "$1.$2 ");
   s = s.replace(/(\d+)\s*[块元]\s*(\d)\s*(?:毛|角)?(?![0-9])(?!\s*个?人)/g, "$1.$2 ");
   s = s.replace(/(\d+(?:\.\d+)?)\s*[块元钱]/g, "$1 ");
@@ -783,7 +831,7 @@ function normalizeCn(raw){
   /* 百分之X */
   s = s.replace(/百分之([0-9.]+|[零一二三四五六七八九十百千万亿点两]+)/g, function(m, g){
     var v = /^[0-9.]+$/.test(g) ? parseFloat(g) : cnToNum(g);
-    return "(" + v + "%)";
+    return " " + v + "% ";
   });
   /* 中文数字 -> 阿拉伯数字，两侧留空格：「386四个人」不能粘成 3864 个人 */
   s = s.replace(/[零一二三四五六七八九十百千万亿点两]+/g, function(m){
@@ -856,6 +904,15 @@ function parseEnglish(raw){
   if (m) return {expr:m[1] + "*(1-" + m[2] + "%)", kind:"discount"};
   m = s.match(new RegExp(N + "\\s*(?:%|percent)\\s*(?:off|discount)\\s*(?:on|of|for)?\\s*" + N));
   if (m) return {expr:m[2] + "*(1-" + m[1] + "%)", kind:"discount"};
+  /* 涨跌：200 increased by 10% = 220，10% more/less than 200 同理 */
+  m = s.match(new RegExp(N + CUR + "(?:increased|raised|up)\\s+by\\s+" + N + "\\s*(?:%|percent)"));
+  if (m) return {expr:m[1] + "+" + m[2] + "%", kind:"generic"};
+  m = s.match(new RegExp(N + CUR + "(?:decreased|reduced|down)\\s+by\\s+" + N + "\\s*(?:%|percent)"));
+  if (m) return {expr:m[1] + "-" + m[2] + "%", kind:"generic"};
+  m = s.match(new RegExp(N + "\\s*(?:%|percent)\\s+(more|less)\\s+than\\s+" + N));
+  if (m) return {expr:m[3] + (m[2] === "more" ? "+" : "-") + m[1] + "%", kind:"generic"};
+  m = s.match(new RegExp("\\badd\\s+" + N + "\\s*(?:%|percent)\\s+to\\s+" + N));
+  if (m) return {expr:m[2] + "+" + m[1] + "%", kind:"generic"};
   /* 50% of 200 = 200×50%（放在 off 规则之后，免得把打折读成占比） */
   m = s.match(new RegExp("(-?\\d+(?:\\.\\d+)?(?:E[+-]?\\d+)?)\\s*(?:%|percent)\\s+of\\s+(-?\\d+(?:\\.\\d+)?(?:E[+-]?\\d+)?)"));
   if (m) return {expr:m[2] + "*" + m[1] + "%", kind:"generic"};
@@ -895,6 +952,7 @@ function parseEnglish(raw){
 function parseSegment(raw){
   var seg = raw.trim().replace(/[。？?！!]+$/, "");
   if (!seg) return null;
+  if (/^再[加减乘除]/.test(seg)) return null; /* 「再加50」是续算，不是独立一笔 */
   var found = null;
   if (/[a-zA-Z]/.test(seg)) found = parseEnglish(seg);
   if (!found){
@@ -927,8 +985,11 @@ function parseSayAll(raw){
       try { var r = parseSegment(p); if (r) results.push(r); } catch (e) {}
     });
     if (results.length === parts.length) return results;
-    try { var whole = parseSegment(raw); if (whole) return [whole]; } catch (e2) {}
-    if (results.length) return results;
+    if (!/再[加减乘除]/.test(raw)){
+      try { var whole = parseSegment(raw); if (whole) return [whole]; } catch (e2) {}
+    }
+    /* 只听懂一部分也要明说，不能把半截结果当完整答案 */
+    if (results.length){ results.partial = true; return results; }
     throw new Error("没听懂");
   }
   var single = parseSegment(raw);
@@ -946,6 +1007,14 @@ function zheFactor(zhe){
 function sayToExpr(raw){
   var s = normalizeCn(raw).replace(/[，。？?！!、；;：:]/g, " ");
   s = s.replace(/等于多少|是多少|多少钱|多少|等于|求/g, " ");
+  /* 涨跌百分比：200涨10% = 220，200降10% = 180（走加减相对语义） */
+  s = s.replace(/(\d+(?:\.\d+)?)\s*(?:涨价|上涨|上调|涨了|涨)\s*([0-9.]+)\s*%/g, "$1+$2%");
+  s = s.replace(/(\d+(?:\.\d+)?)\s*(?:降价|下降|下调|跌了|降|跌)\s*([0-9.]+)\s*%/g, "$1-$2%");
+  /* 被除：100被4除 = 100/4 */
+  s = s.replace(/(\d+(?:\.\d+)?)\s*被\s*(\d+(?:\.\d+)?)\s*除以?/g, "$1/$2");
+  /* 打八五折128 / 128的八五折：折在前、价在后或带「的」，先于通用打折规则 */
+  s = s.replace(/(?:打|按)\s*([0-9.]+)\s*折\s*的?\s*(\d+(?:\.\d+)?)/g, function(m, d, a){ return a + "*(" + zheFactor(d) + ")"; });
+  s = s.replace(/(\d+(?:\.\d+)?)\s*的\s*([0-9.]+)\s*折/g, function(m, a, d){ return a + "*(" + zheFactor(d) + ")"; });
   s = s.replace(/打\s*([0-9.]+)\s*折/g, function(m, d){ return "*(" + zheFactor(d) + ")"; });
   s = s.replace(/按\s*([0-9.]+)\s*折/g, function(m, d){ return "*(" + zheFactor(d) + ")"; });
   s = s.replace(/(\d+(?:\.\d+)?)\s+([0-9.]+)\s*折/g, function(m, a, d){ return a + "*(" + zheFactor(d) + ")"; });
@@ -966,6 +1035,7 @@ function sayToExpr(raw){
   s = s.replace(/\s+/g, "");
   s = s.replace(/(?:平均)?分给([0-9.]+)(?:个)?(?:人|份)/g, "/$1");
   s = s.replace(/分([0-9.]+)份/g, "/$1");
+  s = s.replace(/再(?=[加减乘除])/g, "");
   s = s.replace(/乘以|乘/g, "*").replace(/除以|除/g, "/");
   s = s.replace(/加上|加/g, "+").replace(/减去|减/g, "-");
   s = s.replace(/的平方/g, "^2").replace(/的立方/g, "^3");
@@ -992,6 +1062,7 @@ function runSay(){
     var b = document.createElement("b"); b.textContent = desc;
     span.appendChild(b);
     span.appendChild(document.createTextNode("。"));
+    if (results.partial) span.appendChild(document.createTextNode("（还有一部分没听懂，只算了能识别的）"));
     note.appendChild(span);
     results.forEach(function(r){
       if (!calcHistory.length || calcHistory[0].expr !== r.expr){
@@ -1046,8 +1117,8 @@ function onInput(ids, fn){ ids.forEach(function(id){ $(id).addEventListener("inp
 
 /* ---- AA ---- */
 function calcAA(){
-  var total = num("aaTotal"), people = Math.max(1, Math.round(num("aaPeople")) || 1);
-  var fee = num("aaFee"), paid = num("aaPaid");
+  var total = Math.max(0, num("aaTotal")), people = Math.max(1, Math.round(num("aaPeople")) || 1);
+  var fee = Math.max(0, num("aaFee")), paid = Math.max(0, num("aaPaid"));
   var grand = total * (1 + fee / 100);
   var each = grand / people;
   var eachUp = Math.ceil(each);
@@ -1070,7 +1141,7 @@ calcAA();
 
 /* ---- discount ---- */
 function calcDiscount(){
-  var price = num("dcPrice"), full = num("dcFull"), off = num("dcOff"), coupon = num("dcCoupon");
+  var price = Math.max(0, num("dcPrice")), full = Math.max(0, num("dcFull")), off = Math.max(0, num("dcOff")), coupon = Math.max(0, num("dcCoupon"));
   /* 折扣只认 0–10 折：填 85 或 -5 都钳回范围内，框里也同步改过来（清空时不强填） */
   var zhe = num("dcZhe");
   var zheClamped = Math.min(10, Math.max(0, zhe));
@@ -1152,8 +1223,8 @@ function rmbUpper(amount){
   if (amount >= 1e12) return "金额太大了";
   var digits = "零壹贰叁肆伍陆柒捌玖";
   var units = ["", "拾", "佰", "仟"];
-  var bigUnits = ["", "万", "亿"];
-  var rounded = Math.round(amount * 100);
+  var bigUnits = ["", "万", "亿", "万亿"]; /* 999999999999.99 进位到分正好 1 万亿 */
+  var rounded = Math.round(Number((amount * 100).toPrecision(12)));
   var intPart = Math.floor(rounded / 100);
   var jiao = Math.floor(rounded % 100 / 10), fen = rounded % 10;
   var out = "";
@@ -1191,7 +1262,7 @@ function rmbUpper(amount){
   }
   return "人民币" + out;
 }
-function calcRmb(){ $("rmbBig").textContent = rmbUpper(num("rmbVal")); }
+function calcRmb(){ $("rmbBig").textContent = $("rmbVal").value === "" ? "输入金额" : rmbUpper(num("rmbVal")); }
 onInput(["rmbVal"], calcRmb); calcRmb();
 $("rmbCopy").addEventListener("click", function(){ copyText($("rmbBig").textContent, this, "已复制大写"); });
 
@@ -1233,14 +1304,14 @@ function calcDate(){
     ["含首尾共", fmt(totalDays) + " 天"],
     ["约", fmt(Math.round(Math.abs(diff) / 7 * 10) / 10) + " 周"],
     ["其中工作日（周一至周五）", fmt(workdays) + " 天"],
-    ["开始日期往后 " + add + " 天", targetText]
+    ["开始日期往" + (add < 0 ? "前 " + (-add) : "后 " + add) + " 天", targetText]
   ]);
 }
 onInput(["dtStart","dtEnd","dtAdd"], calcDate); calcDate();
 
 /* ---- salary ---- */
 function calcSalary(){
-  var month = num("saMonth"), days = Math.max(1, num("saDays")), hours = Math.max(0.1, num("saHours")), months = num("saMonths");
+  var month = Math.max(0, num("saMonth")), days = Math.max(1, num("saDays")), hours = Math.max(0.1, num("saHours")), months = Math.max(0, num("saMonths"));
   var perDay = month / days, perHour = perDay / hours;
   $("saBig").textContent = "时薪 " + money(perHour);
   rows($("saRows"), [
