@@ -77,10 +77,15 @@
     color:var(--accent-ink);font-weight:900;font-size:16px;
     box-shadow:0 4px 0 #7ba81c,0 10px 20px rgba(198,242,78,.25);transition:transform .06s,box-shadow .06s}
   .say-go:active{transform:translateY(3px);box-shadow:0 1px 0 #7ba81c}
-  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
-  .chip{min-height:40px;padding:4px 12px;border-radius:999px;border:1px solid rgba(255,255,255,.18);
-    background:rgba(255,255,255,.04);color:#cfd8da;font-size:13px;transition:all .15s}
-  .chip:hover{border-color:var(--accent);color:#fff;transform:translateY(-1px)}
+  .voice-btn{min-height:48px;min-width:52px;padding:0 12px;border-radius:13px;flex:none;
+    border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.06);color:#fff;
+    font-size:20px;transition:all .15s}
+  .voice-btn:hover{border-color:var(--accent)}
+  .voice-btn.listening{background:var(--orange);border-color:var(--orange);animation:pulse 1s infinite}
+  .voice-btn:disabled{opacity:.45;cursor:not-allowed}
+  @keyframes pulse{50%{box-shadow:0 0 0 6px rgba(255,92,40,.25)}}
+  .fx-status{margin:11px 2px 0;font-size:13px;color:var(--muted);line-height:1.65}
+  .fx-status b{color:var(--ink)}
   .say-note{min-height:20px;margin:9px 2px 0;font-size:13px;color:#9fb0b7;line-height:1.55}
   .say-note b{color:var(--accent);font-family:ui-monospace,"SF Mono",Consolas,monospace;font-weight:700}
 
@@ -92,8 +97,9 @@
     background:repeating-linear-gradient(0deg,rgba(255,255,255,.022) 0 1px,transparent 1px 4px)}
   .expr{width:100%;min-width:0;border:0;background:transparent;color:#f6ffd9;text-align:right;
     font-family:ui-monospace,"SF Mono","Cascadia Mono",Consolas,monospace;
-    font-size:clamp(31px,8vw,44px);font-weight:700;letter-spacing:.01em;
-    min-height:56px;padding:0;caret-color:var(--accent);
+    font-size:clamp(24px,6vw,40px);font-weight:700;letter-spacing:.01em;
+    min-height:56px;padding:0;caret-color:var(--accent);resize:none;overflow:hidden;
+    line-height:1.25;word-break:break-all;white-space:pre-wrap;
     text-shadow:0 0 18px rgba(198,242,78,.35)}
   .expr::placeholder{color:#4c5a43}
   .preview-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:40px}
@@ -219,7 +225,7 @@
 <div class="wrap">
   <header>
     <h1>一句话，<span class="hl">算明白。</span></h1>
-    <p class="sub">不用背公式。把账说出来，中文英文都可以，或者按键盘算；分账、折扣、换算、金额大写、日期间隔，一页全搞定。</p>
+    <p class="sub">不用背公式。把账说出来，中文英文都可以，或者按键盘算；分账、折扣、实时汇率、换算、金额大写、日期间隔，一页全搞定；也能点麦克风说话算账。</p>
   </header>
 
   <div class="layout">
@@ -228,16 +234,16 @@
       <div class="say">
         <label for="sayInput">说人话算账（中英文都可以）</label>
         <div class="say-row">
-          <input id="sayInput" type="text" placeholder="如：两个人平分99块9 / split 1000 among 4" autocomplete="off" enterkeyhint="go">
+          <input id="sayInput" type="text" placeholder="打字或点麦克风说话" autocomplete="off" enterkeyhint="go">
+          <button class="voice-btn" id="voiceBtn" type="button" aria-label="语音输入" title="语音输入">🎤</button>
           <button class="say-go" id="sayGo" type="button">算</button>
         </div>
-        <div class="chips" id="sayChips"></div>
         <p class="say-note" id="sayNote" aria-live="polite"></p>
       </div>
 
       <div class="display">
-        <input class="expr" id="expr" type="text" inputmode="decimal" placeholder="0"
-               aria-label="算式" autocomplete="off" spellcheck="false">
+        <textarea class="expr" id="expr" rows="1" placeholder="0"
+               aria-label="算式，可自由编辑" autocomplete="off" spellcheck="false"></textarea>
         <div class="preview-row">
           <button class="deg" id="degBtn" type="button" aria-label="角度单位切换">DEG 角度</button>
           <div class="preview" id="preview" aria-live="polite"></div>
@@ -313,12 +319,29 @@
           <div class="result"><div class="big" id="unBig">—</div><div class="rows" id="unRows"></div></div>
         </div>
 
+        <div class="pane" id="pane-fx" role="tabpanel">
+          <h2>实时汇率</h2>
+          <p class="hint">打开页面自动查最新汇率；查不到时用离线参考汇率并标明日期，不冒充实时。</p>
+          <div class="fields">
+            <div class="field"><label for="fxAmount">金额</label>
+              <div class="box"><input id="fxAmount" type="number" inputmode="decimal" value="100" min="0"></div></div>
+            <div class="field"><label for="fxFrom">从</label>
+              <div class="box"><select id="fxFrom"></select></div></div>
+            <div class="field"><label for="fxTo">换成</label>
+              <div class="box"><select id="fxTo"></select></div></div>
+          </div>
+          <div class="swap-row"><button class="swap" id="fxSwap" type="button">⇅ 交换方向</button>
+            <button class="swap" id="fxRefresh" type="button">↻ 刷新汇率</button></div>
+          <div class="result"><div class="big" id="fxBig">—</div><div class="rows" id="fxRows"></div></div>
+          <p class="fx-status" id="fxStatus" aria-live="polite">正在查汇率…</p>
+        </div>
+
         <div class="pane" id="pane-rmb" role="tabpanel">
           <h2>人民币大写</h2>
-          <p class="hint">填支票、写合同、开发票时用，输金额直接出大写，可一键复制。</p>
+          <p class="hint">只输纯数字金额，直接出大写；复制只复制大写本身。</p>
           <div class="fields">
             <div class="field" style="grid-column:1/-1"><label for="rmbVal">金额</label>
-              <div class="box"><input id="rmbVal" type="number" inputmode="decimal" value="12860.50" min="0" step="0.01"><span class="unit">元</span></div></div>
+              <div class="box"><input id="rmbVal" type="text" inputmode="decimal" value="12860.50" autocomplete="off"><span class="unit">元</span></div></div>
           </div>
           <div class="result">
             <div class="big cn" id="rmbBig">—</div>
@@ -627,15 +650,44 @@ function refreshPreview(){
     previewEl.className = "preview err";
   }
 }
-function setExpr(s){ exprEl.value = s; refreshPreview(); }
+function setExpr(s){
+  exprEl.value = s;
+  exprEl.style.height = "auto";
+  exprEl.style.height = Math.max(56, exprEl.scrollHeight) + "px";
+  refreshPreview();
+}
+/* 按键插入到光标处（有选中就替换选中），不再只能往末尾拼、被固定窗口困住 */
 function appendKey(k){
   var v = exprEl.value;
+  var start = exprEl.selectionStart, end = exprEl.selectionEnd;
+  if (start === null || start === undefined){ start = v.length; end = v.length; }
   if (justEvaluated){
-    if (/[0-9.π(√]/.test(k) || k === "e" || /^(sin|cos|tan|ln|log)\($/.test(k)) v = "";
+    if (/[0-9.π(√]/.test(k) || k === "e" || /^(sin|cos|tan|ln|log)\($/.test(k)){
+      v = ""; start = 0; end = 0;
+    }
     justEvaluated = false;
   }
-  setExpr(v + k);
+  setExpr(v.slice(0, start) + k + v.slice(end));
   exprEl.focus();
+  var pos = start + k.length;
+  try { exprEl.setSelectionRange(pos, pos); } catch(e){}
+}
+function backspaceKey(){
+  justEvaluated = false;
+  var cur = exprEl.value;
+  var start = exprEl.selectionStart, end = exprEl.selectionEnd;
+  if (start === null || start === undefined){ start = cur.length; end = cur.length; }
+  var newPos;
+  if (start !== end){
+    setExpr(cur.slice(0, start) + cur.slice(end)); newPos = start;
+  } else if (start > 0){
+    var before = cur.slice(0, start);
+    var m = before.match(/(?:sin|cos|tan|ln|log|sqrt)\($|\^\(-1\)$/);
+    var del = m ? m[0].length : 1;
+    setExpr(cur.slice(0, start - del) + cur.slice(start)); newPos = start - del;
+  } else { newPos = 0; }
+  exprEl.focus();
+  try { exprEl.setSelectionRange(newPos, newPos); } catch(e){}
 }
 function doEquals(){
   var s = exprEl.value.trim();
@@ -707,12 +759,7 @@ mainKeys.forEach(function(pair){
   b.addEventListener("click", function(){
     var k = pair[0];
     if (k === "C"){ justEvaluated = false; setExpr(""); }
-    else if (k === "⌫"){
-      justEvaluated = false;
-      /* sin( 这类整词一次删掉，不留半截 sin 报错 */
-      var cur = exprEl.value, m = cur.match(/(?:sin|cos|tan|ln|log|sqrt)\($|\^\(-1\)$/);
-      setExpr(m ? cur.slice(0, cur.length - m[0].length) : cur.slice(0, -1));
-    }
+    else if (k === "⌫"){ backspaceKey(); }
     else if (k === "="){ doEquals(); }
     else if (k === "±"){
       try { var v = currentValue(); if (v !== null){ justEvaluated = false; setExpr(plain(-v)); } } catch(e){}
@@ -727,6 +774,16 @@ exprEl.addEventListener("input", function(){ justEvaluated = false; refreshPrevi
 exprEl.addEventListener("keydown", function(ev){
   if (ev.key === "Enter"){ ev.preventDefault(); doEquals(); }
   if (ev.key === "Escape"){ justEvaluated = false; setExpr(""); }
+});
+/* 没点进任何输入框时，直接敲键盘也能算，不必先点那个固定窗口 */
+document.addEventListener("keydown", function(ev){
+  var t = ev.target;
+  if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  if (/^[0-9.+\-*/^%()]$/.test(ev.key)){ ev.preventDefault(); appendKey(ev.key); }
+  else if (ev.key === "Enter" || ev.key === "="){ ev.preventDefault(); doEquals(); exprEl.focus(); }
+  else if (ev.key === "Backspace"){ ev.preventDefault(); backspaceKey(); }
+  else if (ev.key === "Escape"){ justEvaluated = false; setExpr(""); }
 });
 $("degBtn").addEventListener("click", function(){
   DEG = !DEG;
@@ -763,6 +820,97 @@ $("copyResult").addEventListener("click", function(){
 $("useResult").addEventListener("click", function(){
   if (lastResult !== null && lastResult !== undefined){ justEvaluated = false; setExpr(plain(lastResult)); exprEl.focus(); }
 });
+
+
+/* ================= 实时汇率 ================= */
+/* 离线参考汇率（1 美元 = X 各币种），源：2026-12-18 人民币汇率中间价换算。
+   只在联网查不到时用，界面和结果里都标明「离线参考」和日期，绝不冒充实时。 */
+var FX_OFFLINE_DATE = "2026-12-18";
+var FX_OFFLINE = {USD:1, CNY:6.706, EUR:0.9326, GBP:0.7824, JPY:161.6, HKD:7.834,
+  AUD:1.552, NZD:1.872, SGD:1.302, CHF:0.867, CAD:1.445};
+var FX_NAMES = {USD:"美元", CNY:"人民币", EUR:"欧元", GBP:"英镑", JPY:"日元",
+  HKD:"港币", AUD:"澳元", NZD:"新西兰元", SGD:"新加坡元", CHF:"瑞士法郎", CAD:"加元",
+  KRW:"韩元", THB:"泰铢", TWD:"新台币"};
+var fxRates = null, fxLive = false, fxUpdated = "", fxTried = false, fxLoading = null;
+function fxRate(code){
+  var table = fxRates || FX_OFFLINE;
+  return table[code];
+}
+function fxSourceText(){
+  return fxLive ? ("实时汇率" + (fxUpdated ? "，更新于 " + fxUpdated : ""))
+                : ("离线参考汇率（" + FX_OFFLINE_DATE + "），联网后自动更新");
+}
+function loadFx(){
+  if (fxLoading) return fxLoading;
+  fxTried = true;
+  function tryFetch(url, pick){
+    return fetch(url).then(function(r){
+      if (!r.ok) throw new Error("http " + r.status);
+      return r.json();
+    }).then(pick);
+  }
+  fxLoading = tryFetch("https://open.er-api.com/v6/latest/USD", function(d){
+      if (!d || !d.rates || !d.rates.CNY) throw new Error("no rates");
+      return {rates:d.rates, updated:(d.time_last_update_utc || "").slice(0, 16)};
+    }).catch(function(){
+      return tryFetch("https://api.frankfurter.app/latest?from=USD", function(d){
+        if (!d || !d.rates || !d.rates.CNY) throw new Error("no rates");
+        var rates = {USD:1};
+        Object.keys(d.rates).forEach(function(k){ rates[k] = d.rates[k]; });
+        return {rates:rates, updated:d.date || ""};
+      });
+    }).then(function(res){
+      fxRates = res.rates; fxLive = true; fxUpdated = res.updated;
+    }).catch(function(){
+      fxRates = null; fxLive = false; fxUpdated = "";
+    }).then(function(){
+      fxLoading = null;
+      if (typeof calcFx === "function") calcFx();
+      return fxLive;
+    });
+  return fxLoading;
+}
+/* 说人话汇率：100美元 / 100美元等于多少人民币 / 100 USD to CNY / 一百美元换人民币 */
+var FX_ALIASES = [
+  ["美元","USD"],["美金","USD"],["人民币","CNY"],["欧元","EUR"],["英镑","GBP"],
+  ["日元","JPY"],["港币","HKD"],["港元","HKD"],["澳元","AUD"],["新西兰元","NZD"],
+  ["新加坡元","SGD"],["瑞士法郎","CHF"],["加元","CAD"],["韩元","KRW"],
+  ["泰铢","THB"],["新台币","TWD"],["台币","TWD"]
+];
+function fxCodeOf(word){
+  if (!word) return null;
+  var w = String(word).toUpperCase();
+  if (FX_NAMES[w]) return w;
+  for (var i = 0; i < FX_ALIASES.length; i++) if (FX_ALIASES[i][0] === word) return FX_ALIASES[i][1];
+  var en = {DOLLAR:"USD",DOLLARS:"USD",YUAN:"CNY",RMB:"CNY",EURO:"EUR",EUROS:"EUR",
+    POUND:"GBP",POUNDS:"GBP",YEN:"JPY"};
+  return en[w] || null;
+}
+function parseFx(raw){
+  var s = normalizeCn(raw).replace(/[，。？?！!、；;：:]/g, " ");
+  var cur = "(美元|美金|人民币|欧元|英镑|日元|港币|港元|澳元|新西兰元|新加坡元|瑞士法郎|加元|韩元|泰铢|新台币|台币|USD|CNY|RMB|EUR|GBP|JPY|HKD|AUD|NZD|SGD|CHF|CAD|KRW|THB|TWD|dollars?|yuan|euros?|pounds?|yen)";
+  var N = "(\\d+(?:\\.\\d+)?)";
+  var m = s.match(new RegExp(N + "\\s*" + cur + "(?:\\s*(?:等于多少|等于|换成|换|兑换成|兑换|是多少|多少|to|in|into|=)\\s*" + cur + "?)?", "i"));
+  var amount, fromWord, toWord;
+  if (m){
+    /* 整句只能有这一笔金额，多笔不硬算，免得算错 */
+    var rest = s.replace(m[0], " ");
+    if (/\d/.test(rest)) return null;
+    amount = parseFloat(m[1]); fromWord = m[2]; toWord = m[3];
+  } else {
+    m = s.match(new RegExp(cur + "\\s*" + N + "(?:\\s*(?:等于多少|等于|换成|换|兑换|to|in)\\s*" + cur + "?)?", "i"));
+    if (!m) return null;
+    fromWord = m[1]; amount = parseFloat(m[2]); toWord = m[3];
+  }
+  var from = fxCodeOf(fromWord);
+  var to = fxCodeOf(toWord) || (from === "CNY" ? "USD" : "CNY");
+  if (!from || !isFinite(amount)) return null;
+  if (fxRate(from) === undefined || fxRate(to) === undefined) return null;
+  var factor = fxRate(to) / fxRate(from);
+  var value = amount * factor;
+  return {expr:amount + "*" + factor, value:value, kind:"fx",
+          fxAmount:amount, fxFrom:from, fxTo:to, fxFactor:factor, source:raw.trim()};
+}
 
 /* ================= 说人话 ================= */
 var CN_DIGIT = {"零":0,"一":1,"二":2,"两":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9};
@@ -960,8 +1108,8 @@ function parseSegment(raw){
   var seg = raw.trim().replace(/[。？?！!]+$/, "");
   if (!seg) return null;
   if (/^再[加减乘除]/.test(seg)) return null; /* 「再加50」是续算，不是独立一笔 */
-  var found = null;
-  if (/[a-zA-Z]/.test(seg)) found = parseEnglish(seg);
+  var found = parseFx(seg);
+  if (!found && /[a-zA-Z]/.test(seg)) found = parseEnglish(seg);
   if (!found){
     found = parseSplitCn(normalizeCn(seg));
     if (!found){
@@ -1055,12 +1203,24 @@ function sayToExpr(raw){
 function runSay(){
   var raw = $("sayInput").value.trim();
   var note = $("sayNote");
-  if (!raw){ note.textContent = "先说一句，比如「两个人平分99块9」。"; return; }
+  if (!raw){ note.textContent = "先打字或点麦克风说一句。"; return; }
+  /* 汇率句先确保查过实时汇率再算，查不到才用离线参考并标明 */
+  if (!fxTried && parseFx(raw)){
+    note.textContent = "正在查实时汇率…";
+    loadFx().then(function(){ runSay(); });
+    return;
+  }
   try {
     var results = parseSayAll(raw);
     var desc = results.map(function(r){
-      var text = prettyExpr(r.expr) + " = " + fmt(r.value);
-      if (r.kind === "split") text += "（每人 " + fmt(r.value) + "）";
+      var text;
+      if (r.kind === "fx"){
+        text = fmt(r.fxAmount) + " " + FX_NAMES[r.fxFrom] + " ≈ " + fmt(roundCent(r.value)) + " " + FX_NAMES[r.fxTo] +
+          "（1 " + FX_NAMES[r.fxFrom] + " = " + fmt(r.fxFactor) + " " + FX_NAMES[r.fxTo] + "，" + fxSourceText() + "）";
+      } else {
+        text = prettyExpr(r.expr) + " = " + fmt(r.value);
+        if (r.kind === "split") text += "（每人 " + fmt(r.value) + "）";
+      }
       return text;
     }).join("；");
     note.innerHTML = "";
@@ -1082,20 +1242,56 @@ function runSay(){
     setExpr(results[results.length - 1].expr);
     doEquals();
   } catch (e){
-    note.textContent = "没太听懂。试试换个说法，比如「两个人平分99块9」或「split 1000 among 4」。";
+    note.textContent = "没太听懂，换个说法再试试。";
   }
 }
 $("sayGo").addEventListener("click", runSay);
 $("sayInput").addEventListener("keydown", function(ev){ if (ev.key === "Enter") runSay(); });
-["两个人平分99块9","386四个人AA","128打八五折","128 at 15% off","split 1000 among 4","三百二十八加四十五乘二","1000分给4个人"].forEach(function(example){
-  var chip = document.createElement("button");
-  chip.type = "button"; chip.className = "chip"; chip.textContent = example;
-  chip.addEventListener("click", function(){ $("sayInput").value = example; runSay(); });
-  $("sayChips").appendChild(chip);
-});
+/* 语音输入：浏览器支持才启用，不支持明确提示，不装样子 */
+(function(){
+  var btn = $("voiceBtn");
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR){
+    btn.disabled = true;
+    btn.title = "这个浏览器不支持语音输入";
+    btn.setAttribute("aria-label", "语音输入（此浏览器不支持）");
+    return;
+  }
+  var rec = new SR();
+  rec.lang = "zh-CN";
+  rec.interimResults = true;
+  rec.continuous = false;
+  var listening = false;
+  btn.addEventListener("click", function(){
+    if (listening){ rec.stop(); return; }
+    try { rec.start(); } catch(e){}
+  });
+  rec.onstart = function(){
+    listening = true;
+    btn.classList.add("listening");
+    btn.textContent = "⏺";
+    $("sayNote").textContent = "正在听，说完自动算…";
+  };
+  rec.onresult = function(ev){
+    var text = "";
+    for (var i = 0; i < ev.results.length; i++) text += ev.results[i][0].transcript;
+    $("sayInput").value = text;
+    if (ev.results[ev.results.length - 1].isFinal) runSay();
+  };
+  rec.onerror = function(ev){
+    $("sayNote").textContent = ev.error === "not-allowed"
+      ? "麦克风没授权，允许后点麦克风再说。"
+      : "没听清，点麦克风再说一次。";
+  };
+  rec.onend = function(){
+    listening = false;
+    btn.classList.remove("listening");
+    btn.textContent = "🎤";
+  };
+})();
 
 /* ================= tabs ================= */
-var TABS = [["aa","AA 分账"],["discount","折扣"],["unit","换算"],["rmb","金额大写"],["date","日期"],["salary","时薪"]];
+var TABS = [["aa","AA 分账"],["discount","折扣"],["fx","实时汇率"],["unit","换算"],["rmb","金额大写"],["date","日期"],["salary","时薪"]];
 var tabsBox = $("tabs");
 TABS.forEach(function(pair, idx){
   var b = document.createElement("button");
@@ -1224,6 +1420,51 @@ $("unSwap").addEventListener("click", function(){
 });
 fillUnits(false); calcUnit();
 
+/* ---- FX pane ---- */
+var fxFrom = $("fxFrom"), fxTo = $("fxTo");
+Object.keys(FX_NAMES).forEach(function(code){
+  [fxFrom, fxTo].forEach(function(sel){
+    var o = document.createElement("option");
+    o.value = code; o.textContent = FX_NAMES[code] + " " + code;
+    sel.appendChild(o);
+  });
+});
+fxFrom.value = "USD"; fxTo.value = "CNY";
+function calcFx(){
+  var amount = Math.max(0, num("fxAmount"));
+  var from = fxFrom.value, to = fxTo.value;
+  var rf = fxRate(from), rt = fxRate(to);
+  if (rf === undefined || rt === undefined){
+    $("fxBig").textContent = "这个币种查不到汇率";
+    rows($("fxRows"), []);
+  } else {
+    var value = amount * rt / rf;
+    $("fxBig").textContent = fmt(roundCent(value)) + " " + FX_NAMES[to];
+    rows($("fxRows"), [
+      ["换算式", fmt(amount) + " " + FX_NAMES[from] + " ≈ " + fmt(roundCent(value)) + " " + FX_NAMES[to]],
+      ["汇率", "1 " + FX_NAMES[from] + " = " + fmt(rt / rf) + " " + FX_NAMES[to]],
+      ["美元兑人民币", "1 美元 = " + fmt(fxRate("CNY")) + " 人民币"]
+    ]);
+  }
+  $("fxStatus").innerHTML = "";
+  var b = document.createElement("b");
+  b.textContent = fxLive ? "实时汇率" : "离线参考汇率";
+  $("fxStatus").appendChild(b);
+  $("fxStatus").appendChild(document.createTextNode(
+    fxLive ? ("，更新于 " + (fxUpdated || "刚刚") + "。")
+           : ("（" + FX_OFFLINE_DATE + "），联网刷新后自动变实时。")));
+}
+onInput(["fxAmount","fxFrom","fxTo"], calcFx);
+$("fxSwap").addEventListener("click", function(){
+  var t = fxFrom.value; fxFrom.value = fxTo.value; fxTo.value = t; calcFx();
+});
+$("fxRefresh").addEventListener("click", function(){
+  $("fxStatus").textContent = "正在查实时汇率…";
+  loadFx();
+});
+calcFx();
+loadFx();
+
 /* ---- RMB uppercase ---- */
 function rmbUpper(amount){
   if (!isFinite(amount) || amount < 0) return "金额不对";
@@ -1267,11 +1508,24 @@ function rmbUpper(amount){
     else if (fen > 0) out += "零";
     if (fen > 0) out += digits[fen] + "分";
   }
-  return "人民币" + out;
+  return out;
 }
-function calcRmb(){ $("rmbBig").textContent = $("rmbVal").value === "" ? "输入金额" : rmbUpper(num("rmbVal")); }
+function rmbAmount(){
+  var v = $("rmbVal").value.trim().replace(/,/g, "");
+  if (!/^\d+(\.\d{1,2})?$/.test(v)) return null; /* 只认纯数字，非数字不生成大写 */
+  return parseFloat(v);
+}
+function calcRmb(){
+  var amount = rmbAmount();
+  $("rmbBig").textContent = $("rmbVal").value.trim() === "" ? "输入金额"
+    : amount === null ? "只输纯数字金额" : rmbUpper(amount);
+}
 onInput(["rmbVal"], calcRmb); calcRmb();
-$("rmbCopy").addEventListener("click", function(){ copyText($("rmbBig").textContent, this, "已复制大写"); });
+$("rmbCopy").addEventListener("click", function(){
+  var amount = rmbAmount();
+  if (amount === null){ copyText("", this, "先输纯数字金额"); return; }
+  copyText(rmbUpper(amount), this, "已复制大写"); /* 只复制大写本身，不带多余字样 */
+});
 
 /* ---- dates ---- */
 function isoDate(d){
