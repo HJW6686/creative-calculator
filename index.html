@@ -86,6 +86,12 @@
   @keyframes pulse{50%{box-shadow:0 0 0 6px rgba(255,92,40,.25)}}
   .fx-status{margin:11px 2px 0;font-size:13px;color:var(--muted);line-height:1.65}
   .fx-status b{color:var(--ink)}
+  .fx-badge{display:inline-flex;align-items:center;gap:7px;margin-top:11px;padding:5px 12px;border-radius:999px;font-size:13px;font-weight:600;line-height:1.5;border:1px solid var(--line);background:var(--card)}
+  .fx-badge .fx-dot{width:9px;height:9px;border-radius:50%;flex:none}
+  .fx-badge.live{color:#137333}.fx-badge.live .fx-dot{background:#1e9e4a;box-shadow:0 0 0 3px rgba(30,158,74,.18)}
+  .fx-badge.offline{color:#b25e00}.fx-badge.offline .fx-dot{background:#f08c00;box-shadow:0 0 0 3px rgba(240,140,0,.18)}
+  .fx-badge.checking{color:#8a6d00}.fx-badge.checking .fx-dot{background:#f2c200;box-shadow:0 0 0 3px rgba(242,194,0,.22);animation:fxPulse 1s ease-in-out infinite}
+  @keyframes fxPulse{50%{opacity:.35}}
   .say-note{min-height:20px;margin:9px 2px 0;font-size:13px;color:#9fb0b7;line-height:1.55}
   .say-note b{color:var(--accent);font-family:ui-monospace,"SF Mono",Consolas,monospace;font-weight:700}
 
@@ -333,7 +339,7 @@
           <div class="swap-row"><button class="swap" id="fxSwap" type="button">⇅ 交换方向</button>
             <button class="swap" id="fxRefresh" type="button">↻ 刷新汇率</button></div>
           <div class="result"><div class="big" id="fxBig">—</div><div class="rows" id="fxRows"></div></div>
-          <p class="fx-status" id="fxStatus" aria-live="polite">正在查汇率…</p>
+          <p class="fx-badge checking" id="fxStatus" role="status" aria-live="polite"><span class="fx-dot" aria-hidden="true"></span><span id="fxStatusText">正在查实时汇率…</span></p>
         </div>
 
         <div class="pane" id="pane-rmb" role="tabpanel">
@@ -831,7 +837,16 @@ var FX_OFFLINE = {USD:1, CNY:6.706, EUR:0.9326, GBP:0.7824, JPY:161.6, HKD:7.834
 var FX_NAMES = {USD:"美元", CNY:"人民币", EUR:"欧元", GBP:"英镑", JPY:"日元",
   HKD:"港币", AUD:"澳元", NZD:"新西兰元", SGD:"新加坡元", CHF:"瑞士法郎", CAD:"加元",
   KRW:"韩元", THB:"泰铢", TWD:"新台币"};
-var fxRates = null, fxLive = false, fxUpdated = "", fxTried = false, fxLoading = null;
+var fxRates = null, fxLive = false, fxUpdated = "", fxTried = false, fxLoading = null, fxChecking = false;
+function setFxBadge(){
+  var el = document.getElementById("fxStatus"), tx = document.getElementById("fxStatusText");
+  if (!el || !tx) return;
+  var state = fxChecking ? "checking" : (fxLive ? "live" : "offline");
+  el.className = "fx-badge " + state;
+  tx.textContent = state === "checking" ? "正在查实时汇率…"
+    : state === "live" ? ("实时汇率 · 更新于 " + (fxUpdated || "刚刚"))
+    : ("离线参考汇率（" + FX_OFFLINE_DATE + "）· 联网后自动更新");
+}
 function fxRate(code){
   var table = fxRates || FX_OFFLINE;
   return table[code];
@@ -842,7 +857,7 @@ function fxSourceText(){
 }
 function loadFx(){
   if (fxLoading) return fxLoading;
-  fxTried = true;
+  fxTried = true; fxChecking = true; setFxBadge();
   function tryFetch(url, pick){
     return fetch(url).then(function(r){
       if (!r.ok) throw new Error("http " + r.status);
@@ -864,8 +879,8 @@ function loadFx(){
     }).catch(function(){
       fxRates = null; fxLive = false; fxUpdated = "";
     }).then(function(){
-      fxLoading = null;
-      if (typeof calcFx === "function") calcFx();
+      fxLoading = null; fxChecking = false;
+      if (typeof calcFx === "function") calcFx(); else setFxBadge();
       return fxLive;
     });
   return fxLoading;
@@ -1446,22 +1461,17 @@ function calcFx(){
       ["美元兑人民币", "1 美元 = " + fmt(fxRate("CNY")) + " 人民币"]
     ]);
   }
-  $("fxStatus").innerHTML = "";
-  var b = document.createElement("b");
-  b.textContent = fxLive ? "实时汇率" : "离线参考汇率";
-  $("fxStatus").appendChild(b);
-  $("fxStatus").appendChild(document.createTextNode(
-    fxLive ? ("，更新于 " + (fxUpdated || "刚刚") + "。")
-           : ("（" + FX_OFFLINE_DATE + "），联网刷新后自动变实时。")));
+  setFxBadge();
 }
 onInput(["fxAmount","fxFrom","fxTo"], calcFx);
 $("fxSwap").addEventListener("click", function(){
   var t = fxFrom.value; fxFrom.value = fxTo.value; fxTo.value = t; calcFx();
 });
-$("fxRefresh").addEventListener("click", function(){
-  $("fxStatus").textContent = "正在查实时汇率…";
-  loadFx();
+$("fxRefresh").addEventListener("click", function(){ loadFx(); });
+window.addEventListener("offline", function(){
+  fxRates = null; fxLive = false; fxUpdated = ""; fxChecking = false; calcFx();
 });
+window.addEventListener("online", function(){ loadFx(); });
 calcFx();
 loadFx();
 
